@@ -3,8 +3,8 @@
   The console is a separate app on the same stylesheet. It creates nodes, edits
   their subscription metadata, and hands out the one-command installer. The
   node token can be shown again from this panel (GET /api/admin/nodes/{id}/install)
-  and is written to a permission-restricted file on the target. Install URLs
-  that carry ?token= are stored in reverse-proxy access logs.
+  and is written to a permission-restricted file on the target. The copied command keeps the token in a shell variable.
+  install.sh?token= and install.ps1?token= are refused.
  */
 (() => {
   "use strict";
@@ -342,39 +342,42 @@
     return u.pathname + u.search + u.hash;
   }
 
+  function psQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
+
   function renderInstallCmds(info) {
     ensureProbeProvinceChecks();
     const params = probeQueryParams();
-    const linuxURL = withProbeQuery(info.install_url || "", params);
-    const winURL = withProbeQuery(info.win_url || "", params);
-    const linuxCmd = linuxURL
-      ? "curl -fsSL '" + linuxURL + "' | sh"
-      : (info.install_cmd || "");
-    const winCmd = winURL
-      ? "irm '" + winURL + "' | iex"
-      : (info.win_cmd || "");
-    $("#linux-cmd").textContent = linuxCmd;
-    $("#win-cmd").textContent = winCmd;
-    $("#node-token").textContent = info.token || "";
-
     const hub = String(info.hub_url || "").replace(/\/+$/, "");
     const tok = info.token || "";
-    let envExports =
+    let linux =
       "export HUB_URL=" + shQuote(hub) + "\n" +
       "export TOKEN=" + shQuote(tok) + "\n";
+    let win =
+      "$env:TANZHEN_HUB = " + psQuote(hub) + "\n" +
+      "$env:TANZHEN_TOKEN = " + psQuote(tok) + "\n";
     if (params.probe_interval) {
-      envExports += "export TANZHEN_PROBE_INTERVAL=" + shQuote(params.probe_interval) + "\n";
+      linux += "export TANZHEN_PROBE_INTERVAL=" + shQuote(params.probe_interval) + "\n";
+      linux += "export TANZHEN_PROBE_EVERY=" + shQuote(params.probe_interval) + "\n";
+      win += "$env:TANZHEN_PROBE_INTERVAL = " + psQuote(params.probe_interval) + "\n";
     }
     if (params.probe_count) {
-      envExports += "export TANZHEN_PROBE_COUNT=" + shQuote(params.probe_count) + "\n";
+      linux += "export TANZHEN_PROBE_COUNT=" + shQuote(params.probe_count) + "\n";
+      win += "$env:TANZHEN_PROBE_COUNT = " + psQuote(params.probe_count) + "\n";
     }
     if (params.probe_provinces) {
-      envExports += "export TANZHEN_PROBE_PROVINCES=" + shQuote(params.probe_provinces) + "\n";
+      linux += "export TANZHEN_PROBE_PROVINCES=" + shQuote(params.probe_provinces) + "\n";
+      win += "$env:TANZHEN_PROBE_PROVINCES = " + psQuote(params.probe_provinces) + "\n";
     }
     if (params.probe_disable) {
-      envExports += "export TANZHEN_PROBE_DISABLE=1\n";
+      linux += "export TANZHEN_PROBE_DISABLE=1\n";
+      win += "$env:TANZHEN_PROBE_DISABLE = '1'\n";
     }
-    $("#linux-url").textContent = envExports + "curl -fsSL \"$HUB_URL/install.sh\" | sh";
+    linux += 'curl -fsSL "$HUB_URL/install.sh" | sh';
+    win += 'irm "$env:TANZHEN_HUB/install.ps1" | iex';
+    $("#linux-cmd").textContent = linux;
+    $("#win-cmd").textContent = win;
+    $("#linux-url").textContent = linux;
+    $("#node-token").textContent = info.token || "";
   }
 
   function showInstall(info) {

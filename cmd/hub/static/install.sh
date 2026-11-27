@@ -2,7 +2,7 @@
 # 探针 Tanzhen · Linux / macOS 一键扎针
 #
 # 用法:
-#   curl -fsSL 'http://HUB/install.sh?hub=http://HUB&token=TOKEN' | sh
+#   TOKEN=TOKEN curl -fsSL http://HUB/install.sh | sh
 #   curl -fsSL http://HUB/install.sh | sh -s -- --hub http://HUB --token TOKEN
 #
 # POSIX sh on purpose: Alpine, OpenWrt and most minimal images ship busybox ash
@@ -28,7 +28,7 @@ UNINSTALL=0
 usage() {
   cat <<EOT
 用法: $0 --hub <HUB_URL> --token <TOKEN>
-或:   curl -fsSL 'http://HUB/install.sh?hub=http://HUB&token=TOKEN' | sh
+或:   TOKEN=TOKEN curl -fsSL http://HUB/install.sh | sh
 
 卸载: ... | sh -s -- --uninstall
   移除服务、二进制与 token（凭证不残留在盘上）

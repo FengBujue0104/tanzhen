@@ -60,7 +60,7 @@ echo "TOKEN_OK len=${#TOKEN}"
 
 echo "== agent one-click (install.sh against local hub) =="
 # Prefer hub-served script + binaries (production path).
-curl -fsSL "http://127.0.0.1:$HUB_PORT/install.sh?hub=http://127.0.0.1:$HUB_PORT&token=$TOKEN" \
+curl -fsSL "http://127.0.0.1:$HUB_PORT/install.sh?hub=http://127.0.0.1:$HUB_PORT" \
   -o "$SMOKE/install.sh"
 INSTALL_DIR="$SMOKE/agent-bin" \
 CONFIG_DIR="$SMOKE/agent-etc" \

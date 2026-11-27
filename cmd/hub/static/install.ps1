@@ -1,6 +1,5 @@
 # 探针 Tanzhen · Windows 一键扎针 (PowerShell)
 # 用法:
-#   irm 'http://HUB/install.ps1?hub=http://HUB&token=TOKEN' | iex
 #   $env:TANZHEN_HUB='http://HUB'; $env:TANZHEN_TOKEN='TOKEN'; irm 'http://HUB/install.ps1' | iex
 #
 # The hub injects the same two $env: lines ahead of this body when the

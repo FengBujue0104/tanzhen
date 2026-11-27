@@ -431,28 +431,26 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	s.serveFile(w, r, "admin.html", "text/html; charset=utf-8")
 }
 
-// serveInstallSH serves install.sh, injecting HUB_URL/TOKEN from the query so
-// `curl '.../install.sh?hub=...&token=...' | sh` works as a single command.
-// Piped to sh, not bash: the script is POSIX sh by design and a stock Alpine
-// has no bash, so the bash form fails there with "bash: not found".
-// The values are single-quoted and only assigned when unset, so a caller who
-// exported their own HUB_URL keeps it.
+// serveInstallSH serves install.sh. A token in the query string is refused:
+// reverse proxies store the full URL. Pass TOKEN= or --token instead.
+// Hub URL and probe tunables are still injected, single-quoted, and only
+// assigned when the corresponding variable is unset.
 func (s *Server) serveInstallSH(w http.ResponseWriter, r *http.Request) {
 	b, err := fs.ReadFile(s.Static, "install.sh")
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	hub := queryOr(r, "hub", s.hubBase(r))
-	tok := strings.TrimSpace(r.URL.Query().Get("token"))
-	if tok != "" {
-		var sb strings.Builder
-		sb.WriteString("# --- injected by hub ---\n")
-		fmt.Fprintf(&sb, "if [ -z \"${HUB_URL:-}\" ]; then HUB_URL=%s; fi\n", shQuote(hub))
-		fmt.Fprintf(&sb, "if [ -z \"${TOKEN:-}\" ]; then TOKEN=%s; fi\n", shQuote(tok))
-		appendSHProbeInject(&sb, r)
-		b = injectAfterShebang(b, sb.String())
+	if strings.TrimSpace(r.URL.Query().Get("token")) != "" {
+		http.Error(w, "refusing install.sh?token=: pass TOKEN= or --token so the token stays out of proxy logs\n", http.StatusBadRequest)
+		return
 	}
+	hub := queryOr(r, "hub", s.hubBase(r))
+	var sb strings.Builder
+	sb.WriteString("# --- injected by hub ---\n")
+	fmt.Fprintf(&sb, "if [ -z \"${HUB_URL:-}\" ]; then HUB_URL=%s; fi\n", shQuote(hub))
+	appendSHProbeInject(&sb, r)
+	b = injectAfterShebang(b, sb.String())
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Security-Policy", cspFor("text/x-shellscript"))
@@ -465,25 +463,18 @@ func (s *Server) serveInstallPS1(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	hub := queryOr(r, "hub", s.hubBase(r))
-	tok := strings.TrimSpace(r.URL.Query().Get("token"))
-
-	var out []byte
-	if tok != "" {
-		// Environment lines only. The script's own variables read them at the
-		// top, so there is no appended invocation to drift out of sync with the
-		// script body, and no param() block to collide with.
-		var sb strings.Builder
-		sb.WriteString("# --- injected by hub ---\n")
-		fmt.Fprintf(&sb, "$env:TANZHEN_HUB = %s\n", psQuote(hub))
-		fmt.Fprintf(&sb, "$env:TANZHEN_TOKEN = %s\n", psQuote(tok))
-		appendPSProbeInject(&sb, r)
-		sb.WriteString("# --- end inject ---\n\n")
-		sb.Write(b)
-		out = []byte(sb.String())
-	} else {
-		out = b
+	if strings.TrimSpace(r.URL.Query().Get("token")) != "" {
+		http.Error(w, "refusing install.ps1?token=: set TANZHEN_TOKEN in the environment so the token stays out of proxy logs\n", http.StatusBadRequest)
+		return
 	}
+	hub := queryOr(r, "hub", s.hubBase(r))
+	var sb strings.Builder
+	sb.WriteString("# --- injected by hub ---\n")
+	fmt.Fprintf(&sb, "if (-not $env:TANZHEN_HUB) { $env:TANZHEN_HUB = %s }\n", psQuote(hub))
+	appendPSProbeInject(&sb, r)
+	sb.WriteString("# --- end inject ---\n\n")
+	sb.Write(b)
+	out := []byte(sb.String())
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Security-Policy", cspFor("text/plain"))
@@ -723,6 +714,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Price and note are billing text. The status page is unauthenticated.
+	for i := range list {
+		list[i].Meta.Price = ""
+		list[i].Meta.Note = ""
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	jsonOK(w, map[string]any{
 		"nodes":      list,
@@ -925,21 +921,19 @@ func (s *Server) installPayload(r *http.Request, id, name, token string, meta mo
 // install command generation
 // ---------------------------------------------------------------------------
 
-// installCmds builds the one-command installers. The token is carried in the
-// query string because that is what makes the single-command form possible; the
-// agent reports with X-Agent-Token instead, so the token is not resent on every
-// heartbeat. Operators who would rather not paste a secret into a shell should
-// use the two-step form shown in the UI.
+// installCmds builds installers that keep the node token out of the URL.
+// The script URL is public. TOKEN / TANZHEN_TOKEN are shell variables, so a
+// reverse proxy does not store the secret in the access log. The agent still
+// reports with X-Agent-Token and does not put the token on the heartbeat URL.
 func (s *Server) installCmds(base, token string) (linux, win, installURL, winURL, agentBin string) {
 	base = strings.TrimRight(base, "/")
-	q := url.Values{}
-	q.Set("hub", base)
-	q.Set("token", token)
-	installURL = base + "/install.sh?" + q.Encode()
-	winURL = base + "/install.ps1?" + q.Encode()
+	installURL = base + "/install.sh"
+	winURL = base + "/install.ps1"
 	agentBin = base + "/releases/tanzhen-agent-linux-amd64"
-	linux = fmt.Sprintf(`curl -fsSL '%s' | sh`, installURL)
-	win = fmt.Sprintf(`irm '%s' | iex`, winURL)
+	linux = fmt.Sprintf("export HUB_URL=%s\nexport TOKEN=%s\ncurl -fsSL %s | sh",
+		shQuote(base), shQuote(token), shQuote(installURL))
+	win = fmt.Sprintf("$env:TANZHEN_HUB = %s\n$env:TANZHEN_TOKEN = %s\nirm %s | iex",
+		psQuote(base), psQuote(token), psQuote(winURL))
 	return
 }
 

@@ -188,7 +188,7 @@ server {
 }
 ```
 
-`install.sh?token=` 与 `install.ps1?token=` 会把节点 token 写进反代访问日志。安装命令复制一次即可；或先拉取脚本，再在参数里传 `--token`（见「一键扎针」）。
+安装命令把 token 放在 shell 变量里。`install.sh?token=` 和 `install.ps1?token=` 会直接拒绝，避免 token 进反代访问日志。
 
 ## 备份与恢复
 
@@ -238,8 +238,10 @@ ssh -L 8443:127.0.0.1:8443 you@vps    # 本地打开 http://127.0.0.1:8443/admin
 在 `/admin` 创建节点后，界面会**立即**展示可复制命令（Komari 风格）：
 
 ```bash
-# 推荐：查询参数注入（复制即用）
-curl -fsSL 'http://YOUR_HUB:8080/install.sh?hub=http://YOUR_HUB:8080&token=YOUR_NODE_TOKEN' | sh
+# 管理后台复制出来的就是这种。token 在环境变量里，不在 URL 里。
+export HUB_URL='http://YOUR_HUB:8080'
+export TOKEN='YOUR_NODE_TOKEN'
+curl -fsSL "$HUB_URL/install.sh" | sh
 
 # 等价：显式参数
 curl -fsSL http://YOUR_HUB:8080/install.sh | sh -s -- --hub http://YOUR_HUB:8080 --token YOUR_NODE_TOKEN
@@ -248,10 +250,10 @@ curl -fsSL http://YOUR_HUB:8080/install.sh | sh -s -- --hub http://YOUR_HUB:8080
 curl -fsSL http://YOUR_HUB:8080/install.sh | sh -s -- --uninstall
 
 # 非 root：INSTALL_DIR/CONFIG_DIR 指到可写目录即可（走 nohup）
-curl -fsSL 'http://HUB/install.sh?hub=...&token=...' | INSTALL_DIR=$HOME/tz/bin CONFIG_DIR=$HOME/tz/etc sh
+curl -fsSL http://HUB/install.sh | INSTALL_DIR=$HOME/tz/bin CONFIG_DIR=$HOME/tz/etc sh -s -- --hub http://HUB --token YOUR_NODE_TOKEN
 ```
 
-`install.sh?token=`（Windows 为 `install.ps1?token=`）会把节点 token 写进反向代理访问日志。查询参数那条复制一次即可。要避开访问日志，用上面的两步形式：先拉取脚本，再传 `--token`。
+`install.sh?token=` 和 `install.ps1?token=` 会返回 400，响应里也不带回 token。
 
 脚本会：
 
@@ -281,12 +283,9 @@ curl -fsSL 'http://HUB/install.sh?hub=...&token=...' | INSTALL_DIR=$HOME/tz/bin 
 管理员 PowerShell：
 
 ```powershell
-# 推荐：带 token 的一键
-irm 'http://YOUR_HUB:8080/install.ps1?hub=http://YOUR_HUB:8080&token=YOUR_NODE_TOKEN' | iex
-
-# 或分两步
-$env:TANZHEN_HUB='http://YOUR_HUB:8080'; $env:TANZHEN_TOKEN='YOUR_NODE_TOKEN'
-irm 'http://YOUR_HUB:8080/install.ps1' | iex
+$env:TANZHEN_HUB='http://YOUR_HUB:8080'
+$env:TANZHEN_TOKEN='YOUR_NODE_TOKEN'
+irm "$env:TANZHEN_HUB/install.ps1" | iex
 ```
 
 脚本会固定 TLS 1.2+（PowerShell 5.1 默认协商 TLS 1.0，多数 CDN 已拒绝）、把 token 写入 ACL 收紧的文件、以 `--token-file` 启动 agent，并注册开机自启的**计划任务** `TanzhenAgent`（失败重启 999 次）。这是 Scheduled Task，不是经典 SCM Windows Service；需要**管理员** PowerShell，否则注册会失败。
@@ -408,14 +407,15 @@ TANZHEN_PROBE_PROVINCES=bj,sh,gd TANZHEN_PROBE_INTERVAL=60s \
   --probe-provinces bj,sh,gd --probe-every 60s --probe-count 3
 
 # 安装时写入（Linux 一键脚本会落到 /etc/tanzhen/agent.env）
-curl -fsSL 'http://HUB/install.sh?hub=...&token=...' \
-  | TANZHEN_PROBE_PROVINCES=bj,gd TANZHEN_PROBE_INTERVAL=60s sh
+export HUB_URL='http://HUB' TOKEN='YOUR_NODE_TOKEN'
+export TANZHEN_PROBE_PROVINCES=bj,gd TANZHEN_PROBE_INTERVAL=60s
+curl -fsSL "$HUB_URL/install.sh" | sh
 
 # 关闭探测
 TANZHEN_PROBE_DISABLE=1 ./tanzhen-agent --hub http://HUB --token-file /etc/tanzhen/token
 ```
 
-管理后台：打开节点的「安装命令」面板，勾选省份 / 改间隔后，复制命令即可（参数会进 `install.sh?probe_provinces=...&probe_interval=...`）。
+管理后台：打开节点的「安装命令」面板，勾选省份 / 改间隔后，复制命令即可。探测参数写在环境变量里，不写进 URL。
 
 ## 交叉编译
 

@@ -110,10 +110,10 @@ func TestAdminLoginSessionAndInstallInject(t *testing.T) {
 	cmd, _ := created["install_cmd"].(string)
 	urlStr, _ := created["install_url"].(string)
 	token, _ := created["token"].(string)
-	if token == "" || !strings.Contains(cmd, "curl -fsSL") || !strings.Contains(cmd, "install.sh?") {
+	if token == "" || !strings.Contains(cmd, "export TOKEN=") || !strings.Contains(cmd, "curl -fsSL") || strings.Contains(cmd, "token=") {
 		t.Fatalf("bad install fields: %+v", created)
 	}
-	if !strings.Contains(urlStr, "token=") {
+	if strings.Contains(urlStr, "token=") || !strings.HasSuffix(urlStr, "/install.sh") {
 		t.Fatalf("install_url: %s", urlStr)
 	}
 
@@ -123,23 +123,26 @@ func TestAdminLoginSessionAndInstallInject(t *testing.T) {
 		t.Fatalf("header auth: %d", rr.Code)
 	}
 
-	// install.sh inject
+	// A token in the URL is refused and must not be copied into the script.
 	rr = do(t, h, "GET", "/install.sh?hub=http://hub.example:8080&token=abc123", "", nil)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("install.sh token query: %d %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "abc123") {
+		t.Fatalf("token echoed: %s", rr.Body.String())
+	}
+
+	rr = do(t, h, "GET", "/install.sh?hub=http://hub.example:8080", "", nil)
 	if rr.Code != 200 {
 		t.Fatalf("install.sh: %d", rr.Code)
 	}
 	out := rr.Body.String()
-	if !strings.Contains(out, `TOKEN='abc123'`) || !strings.Contains(out, `HUB_URL='http://hub.example:8080'`) {
-		t.Fatalf("inject missing: %s", out)
-	}
-	// The values must be single-quoted: a hub URL carrying a shell metacharacter
-	// would otherwise be evaluated on the target host.
-	if strings.Contains(out, `TOKEN="abc123"`) {
-		t.Fatalf("token not quoted: %s", out)
+	if strings.Contains(out, "TOKEN='") || !strings.Contains(out, `HUB_URL='http://hub.example:8080'`) {
+		t.Fatalf("hub inject: %s", out)
 	}
 
-	// Optional probe tunables from the one-click URL.
-	rr = do(t, h, "GET", "/install.sh?hub=http://hub.example:8080&token=abc123&probe_interval=60s&probe_count=3&probe_provinces=bj,sh&probe_disable=1", "", nil)
+	// Optional probe tunables from the install URL, still without a token.
+	rr = do(t, h, "GET", "/install.sh?hub=http://hub.example:8080&probe_interval=60s&probe_count=3&probe_provinces=bj,sh&probe_disable=1", "", nil)
 	if rr.Code != 200 {
 		t.Fatalf("install.sh probe: %d", rr.Code)
 	}
@@ -194,19 +197,19 @@ func TestInstallPS1Inject(t *testing.T) {
 	h := srv.Handler()
 
 	rr := do(t, h, "GET", "/install.ps1?hub=http://hub.example:8080&token=abc123", "", nil)
+	if rr.Code != http.StatusBadRequest || strings.Contains(rr.Body.String(), "abc123") {
+		t.Fatalf("install.ps1 token query: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = do(t, h, "GET", "/install.ps1?hub=http://hub.example:8080", "", nil)
 	if rr.Code != 200 {
 		t.Fatalf("install.ps1: %d %s", rr.Code, rr.Body.String())
 	}
 	out := rr.Body.String()
 
 	if !strings.Contains(out, "$env:TANZHEN_HUB = 'http://hub.example:8080'") ||
-		!strings.Contains(out, "$env:TANZHEN_TOKEN = 'abc123'") {
-		t.Fatalf("inject missing: %s", out)
-	}
-	// Single-quoted: a double-quoted value would let a hub URL containing $(...)
-	// run a subexpression on the target host.
-	if strings.Contains(out, `$env:TANZHEN_TOKEN = "abc123"`) {
-		t.Fatalf("token not single-quoted: %s", out)
+		strings.Contains(out, "TANZHEN_TOKEN") {
+		t.Fatalf("inject missing or token present: %s", out)
 	}
 	// The body must stay byte-identical after the injected header, and the
 	// script's own trailing invocation must be the only one.
@@ -214,7 +217,7 @@ func TestInstallPS1Inject(t *testing.T) {
 		t.Fatalf("expected exactly one Install-Tanzhen invocation, got %d: %s", got, out)
 	}
 
-	rr = do(t, h, "GET", "/install.ps1?hub=http://hub.example:8080&token=abc123&probe_interval=60s&probe_provinces=bj,gd&probe_disable=1", "", nil)
+	rr = do(t, h, "GET", "/install.ps1?hub=http://hub.example:8080&probe_interval=60s&probe_provinces=bj,gd&probe_disable=1", "", nil)
 	if rr.Code != 200 {
 		t.Fatalf("install.ps1 probe: %d", rr.Code)
 	}
@@ -347,11 +350,11 @@ func TestRotateTokenAPI(t *testing.T) {
 		t.Fatalf("id/name: %+v", res)
 	}
 	cmd, _ := res["install_cmd"].(string)
-	if !strings.Contains(cmd, "curl -fsSL") || !strings.Contains(cmd, "install.sh?") {
+	if !strings.Contains(cmd, "export TOKEN=") || strings.Contains(cmd, "token=") {
 		t.Fatalf("install_cmd: %+v", res)
 	}
 	urlStr, _ := res["install_url"].(string)
-	if !strings.Contains(urlStr, "token=") {
+	if strings.Contains(urlStr, "token=") {
 		t.Fatalf("install_url: %s", urlStr)
 	}
 	for _, k := range []string{"win_cmd", "win_url", "agent_bin", "hub_url"} {
